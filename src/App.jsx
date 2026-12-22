@@ -10,6 +10,7 @@ import {
 // ชื่อบริษัท เบอร์โทร URL ฯลฯ อยู่ที่ไฟล์นี้ไฟล์เดียว — เปลี่ยนแบรนด์แก้ที่ brand.json
 import COMPANY from "./brand.json";
 import PAYMENT_QR from "./assets/payment-qr.webp";
+import { groupKeyOf, groupCars, bestFitCar as bestFitCarRaw } from "./bestfit.mjs";
 import {
   DB_MODE, DEMO_MODE, newId, todayBkk, loadPublicData, loadStaffData, pushCars, pushBookings, pushEvents, pushRecords,
   pushSetting, submitBookingRequest, currentProfile, signIn, signOut, sessionFromProfile, listProfiles, updateProfile,
@@ -669,6 +670,7 @@ function expandRangeToEvents({ startDate, endDate, carId, type, note, groupId, s
 // missing blocks on load so the schedule is correct without forcing a data reset.
 // How long a car is held back after return for inspection and cleaning.
 const CLEAN_BUFFER_HOURS = 1;
+const bestFitCar = (units, events, sd, st, ed, et, excludeId) => bestFitCarRaw(units, events, sd, st, ed, et, excludeId, CLEAN_BUFFER_HOURS);
 
 function ensureCleanBuffers(scheduleEvents, bookings) {
   const existing = new Set(scheduleEvents.filter((e) => e.type === "clean").map((e) => e.bookingId));
@@ -727,6 +729,7 @@ function getFreeWindows(busy, dayStart, dayEnd) {
   if (cursor < dayEnd) free.push([cursor, dayEnd]);
   return free.filter(([s, e]) => e > s);
 }
+
 
 /* ================= export helpers ================= */
 function buildFleetCustomerSheets(cars) {
@@ -1265,12 +1268,12 @@ function CarTag({ car, onClick, todayHint }) {
 }
 
 /* ================= Add / Edit car form ================= */
-function CarForm({ car, onSave, onClose, onDelete, showFinance }) {
+function CarForm({ car, onSave, onClose, onDelete, onDuplicate, showFinance }) {
   useLockBodyScroll();
   // A car object flagged __newFromPurchase came from recording a purchase in the accounts —
   // treat it as a brand-new car with the price already filled in.
   const fromPurchase = !!(car && car.__newFromPurchase);
-  const isNew = !car || fromPurchase;
+  const isNew = !car || fromPurchase || !car.id;   // !car.id = คัดลอกมาจากคันอื่น ยังไม่เคยบันทึก
   const [f, setF] = useState(() => (car && !car.__newFromPurchase) ? { ...car, loanEnabled: !!car.loan, loan: car.loan || { monthly: 5000, monthsLeft: 24, daysRentedThisMonth: 0, interestMonthly: 0 } } : {
     plate: "", province: "", brand: "", model: "", category: "Sedan", fuel: "เบนซิน", doors: "4 ประตู", bed: "ไม่มีกระบะ", color: "white",
     status: "available", rate: 1000, hourlyRate: 100, gpsMonthlyFee: 300, mileage: 0, util: 60, income: 0, expense: { fuel: 0, wash: 0, repair: 0, insurance: 0 },
@@ -1380,6 +1383,11 @@ function CarForm({ car, onSave, onClose, onDelete, showFinance }) {
             {!isNew && (confirmDel ? (<button onClick={() => onDelete(f.id)} className="px-3 py-2.5 rounded-lg text-[13px] font-semibold" style={{ background: "#C1502E", color: PAPER }}>ยืนยันลบรถคันนี้</button>) : (<button onClick={() => setConfirmDel(true)} className="px-3 py-2.5 rounded-lg text-[13px] flex items-center gap-1" style={{ border: `1px solid #C1502E`, color: "#C1502E" }}><Trash2 size={14} />ลบ</button>))}
             <button onClick={submit} className="flex-1 py-2.5 rounded-lg text-[13px] font-semibold" style={{ background: INK, color: PAPER }}>{isNew ? "เพิ่มรถ" : "บันทึกการแก้ไข"}</button>
           </div>
+          {/* รถรุ่นเดียวกันหลายคัน: ยี่ห้อ+รุ่นต้องตรงกันทุกตัวอักษร ระบบถึงจะรวมเป็นรุ่นเดียวให้ลูกค้าจอง */}
+          {!isNew && onDuplicate && (
+            <button onClick={() => onDuplicate({ ...f, id: undefined, plate: "", mileage: 0, income: 0, expense: { fuel: 0, wash: 0, repair: 0, insurance: 0 }, status: "available" })}
+              className="w-full mt-2 py-2 rounded-lg text-[12px] flex items-center justify-center gap-1.5" style={{ border: `1px solid #3B5BA5`, color: "#3B5BA5" }}><Copy size={13} />เพิ่มอีกคันรุ่นเดียวกัน (คัดลอกข้อมูลรถคันนี้)</button>
+          )}
           <button onClick={onClose} className="w-full mt-2 py-2 rounded-lg text-[12px] flex items-center justify-center gap-1.5" style={{ border: `1px solid ${PAPER_LINE}`, color: MUTE }}><X size={13} />ปิดหน้าต่าง</button>
         </div>
       </div>
@@ -1965,7 +1973,7 @@ function ProofCheck({ label, doneLabel, urlValue, onAttach, onUnmark, readOnly, 
   );
 }
 
-function BookingForm({ booking, cars, onSave, onCancel, onDelete, onClose, readOnly, createdByName, termsText }) {
+function BookingForm({ booking, cars, scheduleEvents, onSave, onCancel, onDelete, onClose, readOnly, createdByName, termsText }) {
   useLockBodyScroll();
   const isNew = !booking;
   const isClosed = !!booking && (booking.status === "completed" || booking.status === "cancelled");
@@ -1985,6 +1993,10 @@ function BookingForm({ booking, cars, onSave, onCancel, onDelete, onClose, readO
   const [showCustomRate, setShowCustomRate] = useState(false);
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
   const car = cars.find((c) => c.id === f.carId);
+  // เปลี่ยนคัน → ดึงมัดจำของคันนั้นมาด้วย
+  const pickCar = (id) => { const sel = cars.find((c) => c.id === id); setF((p) => ({ ...p, carId: id, reservationDeposit: sel && sel.reservationDeposit != null ? sel.reservationDeposit : p.reservationDeposit, securityDeposit: sel && sel.securityDeposit != null ? sel.securityDeposit : p.securityDeposit })); };
+  const sameModel = car ? cars.filter((c) => groupKeyOf(c) === groupKeyOf(car)) : [];
+  const suggested = sameModel.length > 1 ? bestFitCar(sameModel, scheduleEvents || [], f.startDate, f.startTime, f.endDate, f.endTime, f.id) : null;
   const calc = calcBookingTotal(f, car);
   const pickupDayPayment = f.pickupDayPayment != null ? f.pickupDayPayment : Math.max(0, calc.total - (f.reservationDeposit || 0));
 
@@ -2044,8 +2056,15 @@ function BookingForm({ booking, cars, onSave, onCancel, onDelete, onClose, readO
             <Field label={<span className="flex items-center gap-1"><Mail size={12} />อีเมล</span>}>{effectiveReadOnly ? <ReadText v={f.email} /> : <input className={inputCls} style={inputStyle} value={f.email} onChange={(e) => set("email", e.target.value)} />}</Field>
           </div>
           <Field label="รถที่จอง">{effectiveReadOnly ? <ReadText v={car ? `${car.plate} · ${car.brand} ${car.model}` : "-"} /> : (
-            <select className={inputCls} style={inputStyle} value={f.carId || ""} onChange={(e) => { const id = carIdFromValue(e.target.value); const sel = cars.find((c) => c.id === id); setF((p) => ({ ...p, carId: id, reservationDeposit: sel && sel.reservationDeposit != null ? sel.reservationDeposit : p.reservationDeposit, securityDeposit: sel && sel.securityDeposit != null ? sel.securityDeposit : p.securityDeposit })); }}>{cars.map((c) => <option key={c.id} value={c.id}>{c.plate} · {c.brand} {c.model}</option>)}</select>
+            <select className={inputCls} style={inputStyle} value={f.carId || ""} onChange={(e) => pickCar(carIdFromValue(e.target.value))}>{cars.map((c) => <option key={c.id} value={c.id}>{c.plate} · {c.brand} {c.model}</option>)}</select>
           )}</Field>
+          {/* รุ่นนี้มีหลายคัน → แนะนำคันที่ต่องานพอดีที่สุด ช่องว่างยาวๆ ของคันอื่นจะได้เก็บไว้รับงานยาว */}
+          {!effectiveReadOnly && sameModel.length > 1 && (suggested
+            ? suggested.id !== f.carId && (
+              <button type="button" onClick={() => pickCar(suggested.id)} className="w-full text-left rounded-md p-2 mb-2 text-[11.5px]" style={{ background: "#D69A2D14", border: "1px solid #D69A2D55", color: "#9A6A12" }}>
+                💡 แนะนำ <b>{suggested.plate}</b> — ต่องานพอดีที่สุดในรุ่นนี้ ช่วยเก็บช่องว่างยาวของคันอื่นไว้ <u>กดเพื่อเปลี่ยน</u>
+              </button>)
+            : <div className="rounded-md p-2 mb-2 text-[11.5px]" style={{ background: "#C1502E0f", color: "#C1502E" }}>รุ่นนี้ไม่มีคันไหนว่างตลอดช่วงเวลานี้</div>)}
           <div className="grid grid-cols-2 gap-2">
             <Field label="วันรับรถ">{effectiveReadOnly ? <ReadText v={formatDMY(f.startDate)} /> : <input type="date" className={inputCls} style={inputStyle} value={f.startDate} onChange={(e) => set("startDate", e.target.value)} />}</Field>
             <Field label="เวลารับ">{effectiveReadOnly ? <ReadText v={f.startTime} /> : <input type="time" className={inputCls} style={inputStyle} value={f.startTime} onChange={(e) => set("startTime", e.target.value)} />}</Field>
@@ -2192,7 +2211,7 @@ function BookingForm({ booking, cars, onSave, onCancel, onDelete, onClose, readO
   );
 }
 
-function BookingsView({ bookings, cars, setBookings, setScheduleEvents, canEdit, sessionName, termsText, bankInfo, canEditSettings, onOpenSettings, wide }) {
+function BookingsView({ bookings, cars, scheduleEvents, setBookings, setScheduleEvents, canEdit, sessionName, termsText, bankInfo, canEditSettings, onOpenSettings, wide }) {
   const actionable = bookings.filter((b) => b.status === "pending" || b.status === "active");
   const overdueJobs = getOverdueJobs(bookings);
   const pendingCount = actionable.filter((b) => b.status === "pending").length;
@@ -2317,7 +2336,7 @@ function BookingsView({ bookings, cars, setBookings, setScheduleEvents, canEdit,
         {filtered.length === 0 && <div className="text-center text-[13px] py-10" style={{ color: MUTE }}>ไม่มีรายการ</div>}
       </div>
       )}
-      {formBooking !== undefined && <BookingForm booking={formBooking} cars={cars} onSave={saveBooking} onCancel={cancelBooking} onDelete={deleteBooking} onClose={() => setFormBooking(undefined)} readOnly={!canEdit} createdByName={sessionName} termsText={termsText} wide={wide} />}
+      {formBooking !== undefined && <BookingForm booking={formBooking} cars={cars} scheduleEvents={scheduleEvents} onSave={saveBooking} onCancel={cancelBooking} onDelete={deleteBooking} onClose={() => setFormBooking(undefined)} readOnly={!canEdit} createdByName={sessionName} termsText={termsText} wide={wide} />}
       {toolMsg && <CopyableTextModal title={toolMsg.title} text={toolMsg.text} onClose={() => setToolMsg(null)} />}
     </div>
   );
@@ -3715,7 +3734,8 @@ function HomePage({ cars, onBook, onStaffLogin, staffSignedIn }) {
   }, []);
   const wide = wideHome !== null ? wideHome : winW >= 1024;
 
-  const available = cars.filter((c) => c.status === "available").slice(0, wide ? 4 : 3);
+  // หน้าแรกโชว์เป็นรุ่น (รถรุ่นเดียวกันหลายคันขึ้นการ์ดเดียว)
+  const available = groupCars(cars).filter((g) => g.status === "available").slice(0, wide ? 4 : 3);
   const minRate = cars.length ? Math.min(...cars.map((c) => c.rate)) : 0;
   const features = [
     { icon: ShieldCheck, title: "ประกันชั้น 1 ทุกคัน", desc: "ขับสบายใจ มีประกันคุ้มครองเต็มรูปแบบ" },
@@ -3801,7 +3821,7 @@ function HomePage({ cars, onBook, onStaffLogin, staffSignedIn }) {
         </div>
         <div className={`grid gap-3 ${wide ? "grid-cols-4" : "grid-cols-2"}`}>
           {available.map((car) => {
-            const colorObj = COLORS.find((c) => c.key === car.color);
+            const colorObj = car.units.length === 1 ? COLORS.find((c) => c.key === car.color) : null;
             return (
               <button key={car.id} onClick={onBook} className="text-left rounded-lg p-2.5" style={{ background: "#FFFFFF80", border: `1px solid ${PAPER_LINE}` }}>
                 <CarPanelIcon car={car} />
@@ -3889,8 +3909,13 @@ function CustomerAvailabilityView({ cars, scheduleEvents, onExit, onSubmitBookin
     kind: e.type === "booked" ? "taken" : e.type === "clean" ? "prep" : "unavailable",
   }));
 
+  // ลูกค้าเห็นและจองเป็น "รุ่น" — ระบบเลือกคันที่ต่องานพอดีให้ (ดู bestFitCar)
+  const models = groupCars(cars);
+
   // Says only THAT a car is unavailable, never who has it or why in customer terms.
-  const busyReason = (car) => {
+  const busyReason = (model) => {
+    if (model.units.length > 1) return "รถรุ่นนี้มีผู้เช่าครบทุกคันแล้วในวันนี้";
+    const car = model.units[0];
     if (car.status === "maintenance") return "รถเข้าอู่ซ่อมบำรุง";
     if (car.status === "wash") return "รถอยู่ระหว่างเตรียมความพร้อม";
     const evs = publicEvents.filter((e) => e.carId === car.id && e.date === date);
@@ -3900,31 +3925,21 @@ function CustomerAvailabilityView({ cars, scheduleEvents, onExit, onSubmitBookin
     return "ไม่ว่างในวันที่เลือก";
   };
 
-  const availabilityFor = (carId) => {
-    // reads the sanitised list, not raw bookings
-    const busyRaw = publicEvents.filter((e) => e.carId === carId && e.date === date).map((e) => [e.startHour, e.endHour]);
-    const busy = mergeIntervals(busyRaw.map(([s, e]) => [Math.max(s, DISPLAY_START), Math.min(e, DISPLAY_END)]).filter(([s, e]) => e > s));
+  // ชั่วโมงไหน "ว่าง" = มีอย่างน้อย 1 คันในรุ่นว่าง · reads the sanitised list, not raw bookings
+  const availabilityFor = (model) => {
+    const perUnit = model.units.map((u) => mergeIntervals(publicEvents.filter((e) => e.carId === u.id && e.date === date).map((e) => [e.startHour, e.endHour])));
+    const allBusy = [];
+    for (let h = DISPLAY_START; h < DISPLAY_END; h++) if (perUnit.every((iv) => iv.some(([s, e]) => s <= h && h < e))) allBusy.push([h, h + 1]);
+    const busy = mergeIntervals(allBusy);
     const free = getFreeWindows(busy, DISPLAY_START, DISPLAY_END);
     return { busy, free };
   };
-  const hasConflict = (carId, startDate, startTime, endDate, endTime) => {
-    const startH = parseInt((startTime || "00:00").split(":")[0], 10);
-    const endH = parseInt((endTime || "00:00").split(":")[0], 10) || 24;
-    let d = startDate; let safety = 0;
-    while (safety++ < 60) {
-      const isFirst = d === startDate, isLast = d === endDate;
-      const sh = isFirst ? startH : 0; const eh = isLast ? endH : 24;
-      const merged = mergeIntervals(publicEvents.filter((e) => e.carId === carId && e.date === d).map((e) => [e.startHour, e.endHour]));
-      if (merged.some(([s, e]) => s < eh && e > sh)) return true;
-      if (d === endDate) break;
-      d = addDays(d, 1);
-    }
-    return false;
-  };
+  // จองไม่ได้ = ไม่มีคันไหนในรุ่นว่างตลอดช่วง (รวมเวลาเคลียรถหลังคืน)
+  const pickUnit = (model, f) => bestFitCar(model.units, publicEvents, f.startDate, f.startTime, f.endDate, f.endTime);
 
   const openBooking = (car) => { setBookingCar(car); setReqForm((p) => ({ ...p, startDate: date, endDate: date })); };
   const rangeInvalid = reqForm.endDate < reqForm.startDate;
-  const conflict = bookingCar && !rangeInvalid && hasConflict(bookingCar.id, reqForm.startDate, reqForm.startTime, reqForm.endDate, reqForm.endTime);
+  const conflict = bookingCar && !rangeInvalid && !pickUnit(bookingCar, reqForm);
   const liveTotal = bookingCar && !rangeInvalid ? calcBookingTotal(reqForm, bookingCar) : null;
   // Deposit slip is mandatory: the slot is only held once money has actually moved.
   const missingRequired = !reqForm.firstName.trim() || !reqForm.phone.trim() || !reqForm.pickupLocation.trim() || !reqForm.returnLocation.trim() || (!reqForm.noTicket && !reqForm.travelTicketUrl.trim()) || !reqForm.termsAccepted || !reqForm.reservationSlipUrl;
@@ -3932,22 +3947,24 @@ function CustomerAvailabilityView({ cars, scheduleEvents, onExit, onSubmitBookin
 
   const submitRequest = async () => {
     // re-check conflict right before writing — guards against another booking landing in the moment between opening this modal and pressing submit
-    if (!canSubmit || sending || hasConflict(bookingCar.id, reqForm.startDate, reqForm.startTime, reqForm.endDate, reqForm.endTime)) return;
+    const unit = canSubmit && !sending ? pickUnit(bookingCar, reqForm) : null;
+    if (!unit) return;
     const booking = {
       id: newId(), status: "pending", bookingSource: "customer",
       firstName: reqForm.firstName, lastName: reqForm.lastName, phone: reqForm.phone, email: reqForm.email || "",
-      carId: bookingCar.id, startDate: reqForm.startDate, startTime: reqForm.startTime, endDate: reqForm.endDate, endTime: reqForm.endTime,
+      carId: unit.id, startDate: reqForm.startDate, startTime: reqForm.startTime, endDate: reqForm.endDate, endTime: reqForm.endTime,
       pickupLocation: reqForm.pickupLocation, returnLocation: reqForm.returnLocation,
       travelTicketUrl: reqForm.travelTicketUrl, termsAcceptedAt: new Date().toISOString(),
-      reservationDeposit: bookingCar.reservationDeposit || 500, reservationDepositPaid: !!reqForm.reservationSlipUrl, reservationSlipUrl: reqForm.reservationSlipUrl, pickupDayPayment: null, pickupDayPaid: false,
-      securityDeposit: bookingCar.securityDeposit || 0, securityDepositCollected: false, securityDepositRefunded: false, handoverPhotoUrl: "", returnSlipUrl: "",
+      reservationDeposit: unit.reservationDeposit || 500, reservationDepositPaid: !!reqForm.reservationSlipUrl, reservationSlipUrl: reqForm.reservationSlipUrl, pickupDayPayment: null, pickupDayPaid: false,
+      securityDeposit: unit.securityDeposit || 0, securityDepositCollected: false, securityDepositRefunded: false, handoverPhotoUrl: "", returnSlipUrl: "",
       contractSigned: false, idCardOrLicense: "", notes: "จองผ่านหน้าลูกค้า (self-service) — รอเจ้าหน้าที่ตรวจสอบและยืนยัน",
       cancelReason: "", depositRefunded: false, createdBy: "ลูกค้า (จองเอง)",
     };
     setSending(true); setSendError("");
     try {
       // ระบบจริง: ฐานข้อมูลตรวจซ้ำอีกชั้น ถ้ามีคนจองตัดหน้าไปก่อนจะได้ข้อความแจ้งกลับมา
-      await onSubmitBooking(booking, reqForm, bookingCar);
+      // ระบบจริงเลือกคันซ้ำที่ฐานข้อมูลด้วยกติกาเดียวกัน (กันกรณีข้อมูลบนหน้าจอเก่า)
+      await onSubmitBooking(booking, reqForm, unit);
       setSubmitted({ car: bookingCar, ...reqForm, total: liveTotal });
     } catch (e) {
       setSendError(e.message || "ส่งคำขอไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
@@ -3963,7 +3980,7 @@ function CustomerAvailabilityView({ cars, scheduleEvents, onExit, onSubmitBookin
         <div className="w-full max-w-sm rounded-2xl p-5" style={{ background: PAPER }}>
           <div className="text-center mb-3"><Check size={36} color="#3A7D5C" className="mx-auto mb-2" /><div className="text-[15px] font-semibold" style={{ color: INK }}>ส่งคำขอจองแล้ว — จองคิวไว้ให้แล้ว</div><div className="text-[12px]" style={{ color: MUTE }}>ทางร้านจะติดต่อกลับเพื่อยืนยันเร็วๆ นี้ค่ะ ช่วงเวลานี้ถูกล็อคไว้ให้คุณแล้ว รถคันนี้จะไม่แสดงว่างให้คนอื่นจองซ้ำ</div></div>
           <div className="rounded-lg p-3 mb-3 text-[12.5px] space-y-1" style={{ background: "#FFFFFF80", border: `1px solid ${PAPER_LINE}`, color: INK }}>
-            <div>{submitted.car.brand} {submitted.car.model} ({(COLORS.find((c) => c.key === submitted.car.color) || {}).label})</div>
+            <div>{submitted.car.brand} {submitted.car.model}{submitted.car.units && submitted.car.units.length === 1 ? ` (${(COLORS.find((c) => c.key === submitted.car.color) || {}).label || ""})` : ""}</div>
             <div>{formatThaiDateShort(submitted.startDate)} {submitted.startTime} ({submitted.pickupLocation}) → {formatThaiDateShort(submitted.endDate)} {submitted.endTime} ({submitted.returnLocation})</div>
             <div>{submitted.total.days}วัน {submitted.total.extraHours}ชม · ราคาโดยประมาณ: <b>{fmt(submitted.total.total)} บาท</b></div>
           </div>
@@ -3992,9 +4009,9 @@ function CustomerAvailabilityView({ cars, scheduleEvents, onExit, onSubmitBookin
           <button onClick={() => setDate(addDays(date, 1))} className="p-1.5 rounded-full" style={{ background: PAPER }}><ChevronRight size={16} color={INK} /></button>
         </div>
         <div className={`px-4 ${wideView ? "grid grid-cols-2 xl:grid-cols-3 gap-3 items-start" : "space-y-3"}`}>
-          {cars.map((car) => {
-            const { busy, free } = availabilityFor(car.id);
-            const colorObj = COLORS.find((c) => c.key === car.color);
+          {models.map((car) => {
+            const { busy, free } = availabilityFor(car);
+            const colorObj = car.units.length === 1 ? COLORS.find((c) => c.key === car.color) : null;
             const isFullyFree = busy.length === 0;
             const isFullyBusy = free.length === 0;
             return (
@@ -4009,7 +4026,7 @@ function CustomerAvailabilityView({ cars, scheduleEvents, onExit, onSubmitBookin
                     )}
                   </button>
                   <div className="flex-1 min-w-0">
-                    <div className="font-semibold text-[13.5px] flex items-center gap-1.5" style={{ color: INK }}>{car.brand} {car.model}{colorObj && <span className="w-2.5 h-2.5 rounded-full border" style={{ background: colorObj.hex, borderColor: PAPER_LINE }} />}</div>
+                    <div className="font-semibold text-[13.5px] flex items-center gap-1.5" style={{ color: INK }}>{car.brand} {car.model}{colorObj && <span className="w-2.5 h-2.5 rounded-full border" style={{ background: colorObj.hex, borderColor: PAPER_LINE }} />}{car.units.length > 1 && <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full" style={{ background: "#3B5BA514", color: "#3B5BA5" }}>มี {car.units.length} คัน</span>}</div>
                     <div className="text-[11px] mb-1" style={{ color: MUTE }}>{car.category} · {car.fuel} · {fmt(car.rate)} บาท/วัน</div>
                     <div className="relative h-6 rounded-md overflow-hidden mb-1.5" style={{ background: "#C1502E40" }}>
                       {free.map(([s, e], i) => (<div key={i} className="absolute top-0 bottom-0" style={{ left: `${((s - DISPLAY_START) / (DISPLAY_END - DISPLAY_START)) * 100}%`, width: `${((e - s) / (DISPLAY_END - DISPLAY_START)) * 100}%`, background: "#3A7D5C" }} />))}
@@ -4617,7 +4634,7 @@ export default function App() {
             <div className="max-w-6xl mx-auto">
               {tab === "fleet" && <FleetView cars={cars} events={scheduleEvents} onSelect={setSelected} onAdd={() => setFormCar(null)} canEdit={editFleet} wide />}
               {tab === "schedule" && allowedTabs.includes("schedule") && <DragCalendarView cars={cars} scheduleEvents={scheduleEvents} setScheduleEvents={setScheduleEvents} wide />}
-              {tab === "booking" && allowedTabs.includes("booking") && <BookingsView bookings={bookings} cars={cars} setBookings={setBookings} setScheduleEvents={setScheduleEvents} canEdit={editBooking} sessionName={session.name} termsText={termsText} bankInfo={bankInfo} canEditSettings={session.role === "owner"} onOpenSettings={() => setSettingsOpen(true)} wide />}
+              {tab === "booking" && allowedTabs.includes("booking") && <BookingsView bookings={bookings} cars={cars} scheduleEvents={scheduleEvents} setBookings={setBookings} setScheduleEvents={setScheduleEvents} canEdit={editBooking} sessionName={session.name} termsText={termsText} bankInfo={bankInfo} canEditSettings={session.role === "owner"} onOpenSettings={() => setSettingsOpen(true)} wide />}
               {tab === "archive" && allowedTabs.includes("archive") && <ArchiveView bookings={bookings} cars={cars} wide />}
               {tab === "claims" && allowedTabs.includes("claims") && <ClaimsView claims={claims} setClaims={setClaims} cars={cars} categories={categories} session={session} wide />}
               {tab === "finance" && allowedTabs.includes("finance") && <FinanceView cars={cars} onSelect={setSelected} setCars={setCars} overhead={overhead} setOverhead={setOverhead} bookings={bookings} scheduleEvents={scheduleEvents} otherExpenses={otherExpenses} setOtherExpenses={setOtherExpenses} claims={claims} categories={categories} setCategories={setCategories} onBuyCar={(amt) => setFormCar({ __newFromPurchase: true, purchaseCost: amt })} wide />}
@@ -4667,7 +4684,7 @@ export default function App() {
         <div style={{ background: PAPER }} className="min-h-[60vh] pb-4">
           {tab === "fleet" && <FleetView cars={cars} events={scheduleEvents} onSelect={setSelected} onAdd={() => setFormCar(null)} canEdit={editFleet} />}
           {tab === "schedule" && allowedTabs.includes("schedule") && <DragCalendarView cars={cars} scheduleEvents={scheduleEvents} setScheduleEvents={setScheduleEvents} />}
-          {tab === "booking" && allowedTabs.includes("booking") && <BookingsView bookings={bookings} cars={cars} setBookings={setBookings} setScheduleEvents={setScheduleEvents} canEdit={editBooking} sessionName={session.name} termsText={termsText} bankInfo={bankInfo} canEditSettings={session.role === "owner"} onOpenSettings={() => setSettingsOpen(true)} />}
+          {tab === "booking" && allowedTabs.includes("booking") && <BookingsView bookings={bookings} cars={cars} scheduleEvents={scheduleEvents} setBookings={setBookings} setScheduleEvents={setScheduleEvents} canEdit={editBooking} sessionName={session.name} termsText={termsText} bankInfo={bankInfo} canEditSettings={session.role === "owner"} onOpenSettings={() => setSettingsOpen(true)} />}
           {tab === "archive" && allowedTabs.includes("archive") && <ArchiveView bookings={bookings} cars={cars} />}
           {tab === "claims" && allowedTabs.includes("claims") && <ClaimsView claims={claims} setClaims={setClaims} cars={cars} categories={categories} session={session} />}
           {tab === "finance" && allowedTabs.includes("finance") && <FinanceView cars={cars} onSelect={setSelected} setCars={setCars} overhead={overhead} setOverhead={setOverhead} bookings={bookings} scheduleEvents={scheduleEvents} otherExpenses={otherExpenses} setOtherExpenses={setOtherExpenses} claims={claims} categories={categories} setCategories={setCategories} onBuyCar={(amt) => setFormCar({ __newFromPurchase: true, purchaseCost: amt })} />}
@@ -4676,7 +4693,7 @@ export default function App() {
       )}
 
       <Drawer car={selected} events={scheduleEvents} onClose={() => setSelected(null)} onEdit={(c) => setFormCar(c)} canEdit={editFleet} canSeeFinance={seeFinance} />
-      {formCar !== undefined && <CarForm car={formCar} onSave={saveCar} onClose={() => setFormCar(undefined)} onDelete={deleteCar} showFinance={session.role === "owner"} />}
+      {formCar !== undefined && <CarForm car={formCar} onSave={saveCar} onClose={() => setFormCar(undefined)} onDelete={deleteCar} onDuplicate={(c) => { setFormCar(undefined); setTimeout(() => setFormCar(c), 0); }} showFinance={session.role === "owner"} />}
       {exportOpen && <ExportModal role={session.role} cars={cars} overhead={overhead} bookings={bookings} scheduleEvents={scheduleEvents} otherExpenses={otherExpenses} claims={claims} categories={categories} onClose={() => setExportOpen(false)} />}
       {accountsOpen && (DB_MODE
         ? <DbAccountsManager currentId={session.id} onClose={() => setAccountsOpen(false)} />
