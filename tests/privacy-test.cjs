@@ -15,7 +15,7 @@ const click=(pred)=>{const els=[...window.document.querySelectorAll("button,[rol
 const wait=(ms)=>new Promise(r=>setTimeout(r,ms));
 
 // names/phones that exist in seed bookings and must NEVER appear on the public page
-const SECRETS=["กิตติธาดา","อร ","นภา","วารี","กันต์","เอกชัย","ปิยะ","มาลี","ธนกร",
+const SECRETS=["สมศรี","ประเสริฐ","วันดี","081-000-1001","081-000-1002","081-000-1003","กิตติธาดา","อร ","นภา","วารี","กันต์","เอกชัย","ปิยะ","มาลี","ธนกร",
                "081-234-5678","089-777-8899","086-222-3344","084-666-7788","085-111-2233"];
 
 (async()=>{

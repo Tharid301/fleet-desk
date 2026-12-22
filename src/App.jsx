@@ -178,6 +178,19 @@ const INITIAL_CARS = [
     income: 0, expense: { fuel: 0, wash: 0, repair: 0, insurance: 0 },
     purchaseCost: 0, depreciationYears: 5,
     loan: null },
+  // เดโม: City 4 คัน (ดำ ขาว เทา เงิน) ให้เห็นการจองเป็นรุ่น + ระบบเลือกคันที่ต่องานพอดี
+  { id: 11, plate: "เดโม City ขาว", province: "น่าน", brand: "Honda", model: "City 1.0 Turbo SV (2020)", category: "Sedan", fuel: "เบนซิน", doors: "4 ประตู", bed: "ไม่มีกระบะ", color: "white", status: "available", rate: 900, hourlyRate: 100, gpsMonthlyFee: 300, mileage: 0, util: 0, photoUrl: "", reservationDeposit: 1000, securityDeposit: 2000, insuranceExpiry: "", prbExpiry: "", taxExpiry: "",
+    ownerType: "page", partnerName: "", commissionPct: 0, withholdingPct: 0,
+    income: 0, expense: { fuel: 0, wash: 0, repair: 0, insurance: 0 }, purchaseCost: 0, depreciationYears: 5,
+    loan: null },
+  { id: 12, plate: "เดโม City เทา", province: "น่าน", brand: "Honda", model: "City 1.0 Turbo SV (2020)", category: "Sedan", fuel: "เบนซิน", doors: "4 ประตู", bed: "ไม่มีกระบะ", color: "gray", status: "available", rate: 900, hourlyRate: 100, gpsMonthlyFee: 300, mileage: 0, util: 0, photoUrl: "", reservationDeposit: 1000, securityDeposit: 2000, insuranceExpiry: "", prbExpiry: "", taxExpiry: "",
+    ownerType: "page", partnerName: "", commissionPct: 0, withholdingPct: 0,
+    income: 0, expense: { fuel: 0, wash: 0, repair: 0, insurance: 0 }, purchaseCost: 0, depreciationYears: 5,
+    loan: null },
+  { id: 13, plate: "เดโม City เงิน", province: "น่าน", brand: "Honda", model: "City 1.0 Turbo SV (2020)", category: "Sedan", fuel: "เบนซิน", doors: "4 ประตู", bed: "ไม่มีกระบะ", color: "silver", status: "available", rate: 900, hourlyRate: 100, gpsMonthlyFee: 300, mileage: 0, util: 0, photoUrl: "", reservationDeposit: 1000, securityDeposit: 2000, insuranceExpiry: "", prbExpiry: "", taxExpiry: "",
+    ownerType: "page", partnerName: "", commissionPct: 0, withholdingPct: 0,
+    income: 0, expense: { fuel: 0, wash: 0, repair: 0, insurance: 0 }, purchaseCost: 0, depreciationYears: 5,
+    loan: null },
 ];
 
 /* ================= mock bookings + schedule ================= */
@@ -231,6 +244,22 @@ const INITIAL_BOOKINGS = [
     reservationDeposit: 500, reservationDepositPaid: true, pickupDayPayment: 3400, pickupDayPaid: true,
     securityDeposit: 1500, securityDepositCollected: true, securityDepositRefunded: true,
     contractSigned: true, idCardOrLicense: "", notes: "คืนช้ากว่ากำหนด ~13 ชม. คิดเพิ่ม 1 วัน", cancelReason: "", depositRefunded: false, createdBy: "มานะ (พนักงาน A)" },
+  // เดโม best fit: City ดำ ว่างพอดีแค่ 6 ส.ค. · City เทา มีงาน 11–13 ส.ค. · City ขาว/เงิน ว่างโล่ง
+  { id: "bk20", status: "active", firstName: "สมศรี", lastName: "ทดลอง", phone: "081-000-1001", email: "", carId: 8,
+    startDate: "2026-08-03", startTime: "09:00", endDate: "2026-08-05", endTime: "09:00", pickupLocation: "สนามบิน", returnLocation: "สนามบิน",
+    reservationDeposit: 1000, reservationDepositPaid: true, pickupDayPayment: null, pickupDayPaid: false,
+    securityDeposit: 2000, securityDepositCollected: false, securityDepositRefunded: false,
+    contractSigned: false, idCardOrLicense: "", notes: "เดโม best fit", cancelReason: "", depositRefunded: false, createdBy: "คุณสมชาย" },
+  { id: "bk21", status: "active", firstName: "ประเสริฐ", lastName: "ทดลอง", phone: "081-000-1002", email: "", carId: 8,
+    startDate: "2026-08-07", startTime: "09:00", endDate: "2026-08-09", endTime: "09:00", pickupLocation: "สนามบิน", returnLocation: "สนามบิน",
+    reservationDeposit: 1000, reservationDepositPaid: true, pickupDayPayment: null, pickupDayPaid: false,
+    securityDeposit: 2000, securityDepositCollected: false, securityDepositRefunded: false,
+    contractSigned: false, idCardOrLicense: "", notes: "เดโม best fit", cancelReason: "", depositRefunded: false, createdBy: "คุณสมชาย" },
+  { id: "bk22", status: "active", firstName: "วันดี", lastName: "ทดลอง", phone: "081-000-1003", email: "", carId: 12,
+    startDate: "2026-08-11", startTime: "09:00", endDate: "2026-08-13", endTime: "09:00", pickupLocation: "สนามบิน", returnLocation: "สนามบิน",
+    reservationDeposit: 1000, reservationDepositPaid: true, pickupDayPayment: null, pickupDayPaid: false,
+    securityDeposit: 2000, securityDepositCollected: false, securityDepositRefunded: false,
+    contractSigned: false, idCardOrLicense: "", notes: "เดโม best fit", cancelReason: "", depositRefunded: false, createdBy: "คุณสมชาย" },
 ];
 
 const INITIAL_SCHEDULE_EVENTS = [
@@ -997,7 +1026,8 @@ function saveLayoutPref(v) {
   try { if (v) window.localStorage.setItem(LAYOUT_KEY, v); else window.localStorage.removeItem(LAYOUT_KEY); } catch (e) {}
 }
 // v2: เปลี่ยนเป็นรถจริงของร้าน — ข้อมูลเดโมเก่าในเบราว์เซอร์จะไม่ถูกโหลดอีก
-const STORAGE_KEY = "fleetdesk_v2";
+// v3: เพิ่ม City 4 คันในเดโม (best fit)
+const STORAGE_KEY = "fleetdesk_v3";
 function loadSaved() {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
